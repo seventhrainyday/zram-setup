@@ -4,9 +4,19 @@
 
 ## 一键使用
 
+已有 root 权限时直接执行（无需 sudo）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | bash
+```
+
+普通用户用 sudo：
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | sudo bash
 ```
+
+> 如果机器上没有 `sudo`（比如很多 VPS 默认只有 root），用上面「无需 sudo」那条命令即可。
 
 自定义 zram 大小（例如 2G）：
 
