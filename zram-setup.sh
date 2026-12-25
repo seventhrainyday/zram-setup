@@ -62,17 +62,24 @@ default_size_mb() {
 }
 
 to_mb() {
-  local v=$1
+  local raw=$1 v
+  # 统一大小写、去掉空格：2G / 2g / 2GB / 2GiB / 2048M / 2048MB / 50% 都能认
+  v=$(printf '%s' "$raw" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
   case "$v" in
     *%)
       v=${v%\%}
-      [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$1"
+      [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"
       echo $(( $(mem_total_mb) * v / 100 ))
+      return 0
       ;;
-    *[gG]) v=${v%[gG]}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$1"; echo $(( v * 1024 )) ;;
-    *[mM]) v=${v%[mM]}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$1"; echo $(( v )) ;;
-    *[kK]) v=${v%[kK]}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$1"; echo $(( v / 1024 )) ;;
-    *) [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$1"; echo "$v" ;;
+  esac
+  # 去掉常见后缀 b / ib，例如 2gb -> 2g、2048mb -> 2048m
+  v=${v%b}; v=${v%i}; v=${v%b}
+  case "$v" in
+    *g) v=${v%g}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( v * 1024 )) ;;
+    *m) v=${v%m}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( v )) ;;
+    *k) v=${v%k}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( (v + 1023) / 1024 )) ;;
+    *)  [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo "$v" ;;
   esac
 }
 
@@ -144,40 +151,80 @@ do_stop() {
   fi
 }
 
+os_pretty() {
+  if [ -r /etc/os-release ]; then
+    ( . /etc/os-release 2>/dev/null; printf '%s\n' "${PRETTY_NAME:-${NAME:-unknown}}" )
+  else
+    printf 'unknown\n'
+  fi
+}
+
 do_status() {
-  echo "────── zram-setup 状态 ──────"
+  local sysdir name disksize algo n=0
+
+  echo "════════════ zram-setup 状态 ════════════"
+  echo
+  echo "[系统信息]"
+  printf '  发行版     : %s\n' "$(os_pretty)"
+  printf '  内核       : %s\n' "$(uname -r)"
+  printf '  架构       : %s\n' "$(uname -m)"
+  printf '  CPU 核心   : %s\n' "$(nproc 2>/dev/null || echo '?')"
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{printf "  物理内存   : %.0f MB（可用 %.0f MB）\n", t/1024, a/1024}' /proc/meminfo
+  fi
+  if [ -d /sys/module/zram ]; then
+    printf '  zram 模块  : 已加载\n'
+  else
+    printf '  zram 模块  : 未加载（安装时脚本会自动 modprobe zram）\n'
+  fi
+  echo
+
+  echo "[当前 zram 设备]"
+  for sysdir in /sys/block/zram*; do
+    [ -d "$sysdir" ] || continue
+    n=$((n + 1))
+    name=${sysdir##*/}
+    disksize=$(cat "$sysdir/disksize" 2>/dev/null || echo 0)
+    algo=$(cat "$sysdir/compression_algorithm" 2>/dev/null || cat "$sysdir/comp_algorithm" 2>/dev/null || echo '?')
+    printf '  /dev/%s : %s MB, 算法 %s' "$name" "$(( disksize / 1048576 ))" "$algo"
+    if [ -r "$sysdir/mm_stat" ]; then
+      awk '{ printf ", 原 %.1f MB → 压缩 %.1f MB（%.1f 倍）", $1/1048576, $2/1048576, ($2 ? $1/$2 : 0) }' "$sysdir/mm_stat"
+    fi
+    if grep -qE "^/dev/$name[[:space:]]" /proc/swaps 2>/dev/null; then
+      printf '  [swap 已启用]'
+    else
+      printf '  [未作为 swap 使用]'
+    fi
+    echo
+  done
+  [ "$n" -eq 0 ] && echo "  （没有 zram 设备：尚未启用，或内核不支持 zram）"
+  echo
+
+  echo "[当前 swap]"
+  if [ -r /proc/swaps ]; then
+    awk 'NR>1 { printf "  %-18s %-8s 大小 %6.0f MB  已用 %6.0f MB  优先级 %s\n", $1, $2, $3/1024, $4/1024, $5 }' /proc/swaps
+    [ "$(awk 'NR>1' /proc/swaps | wc -l)" -eq 0 ] && echo "  （当前没有启用任何 swap）"
+  fi
+  echo
+
+  echo "[本脚本配置]"
   if [ -r "$CONF" ]; then
-    echo "[配置] $CONF"
+    printf '  %s\n' "$CONF"
     sed 's/^/  /' "$CONF"
   else
-    echo "[配置] 未安装（找不到 $CONF）"
+    echo "  未安装（找不到 $CONF）"
   fi
   echo
-  echo "[内存]"
-  awk '/^(MemTotal|MemAvailable):/ { printf "  %s %s %s\n", $1, $2, $3 }' /proc/meminfo
-  echo
-  echo "[zram 设备]"
-  if [ -d "$SYS" ]; then
-    echo "  disksize = $(( $(cat "$SYS/disksize" 2>/dev/null || echo 0) / 1048576 )) MB"
-    echo "  压缩算法 = $(cat "$SYS/compression_algorithm" 2>/dev/null || cat "$SYS/comp_algorithm" 2>/dev/null || true)"
-    if [ -r "$SYS/mm_stat" ]; then
-      awk '{ printf "  原始数据 %.1f MB → 压缩后 %.1f MB（%.1f 倍）\n", $1/1048576, $2/1048576, ($2 ? $1/$2 : 0) }' "$SYS/mm_stat"
-    fi
-  else
-    echo "  $SYS 不存在"
-  fi
-  echo
-  echo "[swap]"
-  swapon --show 2>/dev/null || cat /proc/swaps
-  echo
+
   echo "[sysctl]"
   if command -v sysctl >/dev/null 2>&1; then
-    sysctl vm.swappiness vm.page-cluster 2>/dev/null || true
+    sysctl vm.swappiness vm.page-cluster 2>/dev/null | sed 's/^/  /' || true
   else
     echo "  vm.swappiness = $(cat /proc/sys/vm/swappiness 2>/dev/null || echo '?')"
     echo "  vm.page-cluster = $(cat /proc/sys/vm/page-cluster 2>/dev/null || echo '?')"
   fi
   echo
+
   echo "[服务]"
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     printf '  enabled: %s\n' "$(systemctl is-enabled zram-setup.service 2>/dev/null || true)"
@@ -292,7 +339,8 @@ cmd_install() {
   if [ -z "$size_arg" ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ]; then
     local def_mb ans=""
     def_mb=$(default_size_mb)
-    printf 'zram 大小 [默认 %s MB，回车接受；支持 512M / 2G / 50%%]: ' "$def_mb" > /dev/tty
+    printf '当前内存 %s MB，zram 建议 = 内存的 50%%（默认 %s MB，上限 4096 MB）\n' "$(mem_total_mb)" "$def_mb" > /dev/tty
+    printf 'zram 大小 [回车接受 %s MB；可填 2G / 2GB / 2048M / 2048MB / 50%%]: ' "$def_mb" > /dev/tty
     read -r ans < /dev/tty || ans=""
     [ -n "$ans" ] && size_arg=$ans
   fi
@@ -323,7 +371,9 @@ cmd_install() {
     do_start
     warn "未检测到 systemd：已立即启用，但请手动把 '$BIN start' 加入开机启动。"
   fi
-  msg "完成。查看状态：sudo $BIN status"
+  msg "完成。随时查看状态：sudo $BIN status"
+  echo
+  do_status
 }
 
 cmd_uninstall() {

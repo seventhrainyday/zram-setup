@@ -41,6 +41,14 @@ curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zra
 也可以顺带换算法 / 优先级：`... | bash -s -- --size 2G --algo lz4 --priority 100`。
 查看是否生效：`sudo /usr/local/sbin/zram-setup.sh status`。
 
+## 大小怎么写
+
+`--size` 后面写 **`2G`**（或 `2GB`、`2GiB`、`2048M`、`2048MB`，都等价于 2048 MB）。
+单位后缀大小写都行，`B` / `iB` 可有可无；也支持百分比如 `50%`（占物理内存）。
+
+安装完成后脚本会打印一份详细状态：系统信息 + 当前 zram 设备（大小、算法、压缩比、是否已作为 swap）+ 当前 swap + sysctl + 服务状态。
+之后随时可以用 `sudo /usr/local/sbin/zram-setup.sh status` 再看。
+
 ## 它做了什么
 
 - 加载 zram 内核模块，创建 `/dev/zram0` 并设为 swap
@@ -54,10 +62,10 @@ curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zra
 | 命令 | 说明 |
 | --- | --- |
 | `sudo bash zram-setup.sh` | 安装并立即启用（默认 50% 内存，上限 4G） |
-| `sudo bash zram-setup.sh --size 2G` | 指定 zram 大小，支持 `K` / `M` / `G` 或 `50%` |
+| `sudo bash zram-setup.sh --size 2G` | 指定 zram 大小，支持 `K` / `M` / `G` 或 `50%`；`2G` / `2GB` / `2GiB` / `2048M` / `2048MB` 等价 |
 | `sudo bash zram-setup.sh --algo lz4` | 指定压缩算法（默认 `zstd`） |
 | `sudo bash zram-setup.sh --priority 100` | 指定 swap 优先级（默认 100） |
-| `sudo bash zram-setup.sh status` | 查看当前状态 |
+| `sudo bash zram-setup.sh status` | 查看系统信息、当前 zram 设备、swap、sysctl、服务状态 |
 | `sudo bash zram-setup.sh uninstall` | 停用并清理 |
 
 ## 说明
