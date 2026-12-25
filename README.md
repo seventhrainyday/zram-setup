@@ -24,6 +24,23 @@ curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zra
 curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | sudo bash -s -- --size 2G
 ```
 
+## 修改大小（已装过也可以）
+
+脚本是幂等的：之前已经设置过，再运行一次并带上新的 `--size` 即可改大小，它会自动 `swapoff` → 重置 zram 设备 → 按新参数重建并重新启用。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | bash -s -- --size 2G
+```
+
+或者在本机交互式运行（不带 `--size` 时会提示输入大小，直接回车用默认 50%）：
+
+```bash
+sudo bash zram-setup.sh
+```
+
+也可以顺带换算法 / 优先级：`... | bash -s -- --size 2G --algo lz4 --priority 100`。
+查看是否生效：`sudo /usr/local/sbin/zram-setup.sh status`。
+
 ## 它做了什么
 
 - 加载 zram 内核模块，创建 `/dev/zram0` 并设为 swap

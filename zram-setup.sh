@@ -235,7 +235,8 @@ case "${1:-start}" in
     load_conf
     [ -d "$SYS" ] || { command -v modprobe >/dev/null 2>&1 && modprobe zram; }
     [ -d "$SYS" ] || exit 1
-    if grep -qE "^$DEV[[:space:]]" /proc/swaps 2>/dev/null; then exit 0; fi
+    # 先把已有的 zram swap 关掉并重置设备，这样重复运行 / 改大小都能生效
+    if grep -qE "^$DEV[[:space:]]" /proc/swaps 2>/dev/null; then swapoff "$DEV" 2>/dev/null || true; fi
     if [ "$(cat "$SYS/disksize" 2>/dev/null || echo 0)" != "0" ]; then echo 1 > "$SYS/reset" 2>/dev/null || true; fi
     echo "$ZRAM_ALGO" > "$SYS/compression_algorithm" 2>/dev/null || echo "$ZRAM_ALGO" > "$SYS/comp_algorithm" 2>/dev/null || true
     echo $(( ZRAM_SIZE_MB * 1024 * 1024 )) > "$SYS/disksize"
@@ -286,6 +287,15 @@ cmd_install() {
   done
   require_root
 
+  # 交互式终端里、又没带 --size 时，让用户自己填（直接回车用默认值）
+  if [ -z "$size_arg" ] && [ -t 0 ]; then
+    local def_mb ans=""
+    def_mb=$(default_size_mb)
+    printf 'zram 大小 [默认 %s MB，回车接受；支持 512M / 2G / 50%%]: ' "$def_mb"
+    read -r ans || ans=""
+    [ -n "$ans" ] && size_arg=$ans
+  fi
+
   local size_mb
   [ "$(mem_total_mb)" -gt 0 ] || die "无法读取 /proc/meminfo"
   if [ -n "$size_arg" ]; then
@@ -297,7 +307,7 @@ cmd_install() {
   [ "$size_mb" -le 4096 ] || warn "zram 大小 ${size_mb} MB 超过 4G，请确认物理内存足够。"
   [[ "$prio" =~ ^-?[0-9]+$ ]] || die "无效的优先级：$prio"
 
-  echo "即将配置 zram：大小 ${size_mb} MB，算法 ${algo}，优先级 ${prio}"
+  echo "即将配置 zram：大小 ${size_mb} MB，算法 ${algo}，优先级 ${prio}（已存在会先关闭并重建）"
   write_conf "$size_mb" "$algo" "$prio"
   install_runtime
   write_sysctl
