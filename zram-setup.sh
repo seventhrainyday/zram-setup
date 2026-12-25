@@ -287,12 +287,13 @@ cmd_install() {
   done
   require_root
 
-  # 交互式终端里、又没带 --size 时，让用户自己填（直接回车用默认值）
-  if [ -z "$size_arg" ] && [ -t 0 ]; then
+  # 没带 --size 时，若有可用的终端就提示用户输入（直接回车用默认值）。
+  # 用 /dev/tty 而不是 stdin：curl | bash 时 stdin 是脚本本身，不能用来读输入。
+  if [ -z "$size_arg" ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ]; then
     local def_mb ans=""
     def_mb=$(default_size_mb)
-    printf 'zram 大小 [默认 %s MB，回车接受；支持 512M / 2G / 50%%]: ' "$def_mb"
-    read -r ans || ans=""
+    printf 'zram 大小 [默认 %s MB，回车接受；支持 512M / 2G / 50%%]: ' "$def_mb" > /dev/tty
+    read -r ans < /dev/tty || ans=""
     [ -n "$ans" ] && size_arg=$ans
   fi
 

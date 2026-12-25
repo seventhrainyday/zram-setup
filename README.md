@@ -32,10 +32,10 @@ curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zra
 curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | bash -s -- --size 2G
 ```
 
-或者在本机交互式运行（不带 `--size` 时会提示输入大小，直接回车用默认 50%）：
+或者不带 `--size` 运行，会在终端里提示输入大小（直接回车用默认 50%）——`curl | bash` 也能交互，脚本从 `/dev/tty` 读输入：
 
 ```bash
-sudo bash zram-setup.sh
+curl -fsSL https://raw.githubusercontent.com/seventhrainyday/zram-setup/main/zram-setup.sh | bash
 ```
 
 也可以顺带换算法 / 优先级：`... | bash -s -- --size 2G --algo lz4 --priority 100`。
