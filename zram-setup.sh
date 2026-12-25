@@ -61,6 +61,7 @@ default_size_mb() {
   echo "$size"
 }
 
+# 把大小字符串转成 MB；无法解析时返回 1（不退出）
 to_mb() {
   local raw=$1 v
   # 统一大小写、去掉空格：2G / 2g / 2GB / 2GiB / 2048M / 2048MB / 50% 都能认
@@ -68,7 +69,7 @@ to_mb() {
   case "$v" in
     *%)
       v=${v%\%}
-      [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"
+      [[ "$v" =~ ^[0-9]+$ ]] || return 1
       echo $(( $(mem_total_mb) * v / 100 ))
       return 0
       ;;
@@ -76,10 +77,10 @@ to_mb() {
   # 去掉常见后缀 b / ib，例如 2gb -> 2g、2048mb -> 2048m
   v=${v%b}; v=${v%i}; v=${v%b}
   case "$v" in
-    *g) v=${v%g}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( v * 1024 )) ;;
-    *m) v=${v%m}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( v )) ;;
-    *k) v=${v%k}; [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo $(( (v + 1023) / 1024 )) ;;
-    *)  [[ "$v" =~ ^[0-9]+$ ]] || die "无效的 --size 值：$raw（示例：2G / 2048M / 50%）"; echo "$v" ;;
+    *g) v=${v%g}; [[ "$v" =~ ^[0-9]+$ ]] || return 1; echo $(( v * 1024 )) ;;
+    *m) v=${v%m}; [[ "$v" =~ ^[0-9]+$ ]] || return 1; echo $(( v )) ;;
+    *k) v=${v%k}; [[ "$v" =~ ^[0-9]+$ ]] || return 1; echo $(( (v + 1023) / 1024 )) ;;
+    *)  [[ "$v" =~ ^[0-9]+$ ]] || return 1; echo "$v" ;;
   esac
 }
 
@@ -337,18 +338,30 @@ cmd_install() {
   # 没带 --size 时，若有可用的终端就提示用户输入（直接回车用默认值）。
   # 用 /dev/tty 而不是 stdin：curl | bash 时 stdin 是脚本本身，不能用来读输入。
   if [ -z "$size_arg" ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ]; then
-    local def_mb ans=""
+    local def_mb ans
     def_mb=$(default_size_mb)
     printf '当前内存 %s MB，zram 建议 = 内存的 50%%（默认 %s MB，上限 4096 MB）\n' "$(mem_total_mb)" "$def_mb" > /dev/tty
-    printf 'zram 大小 [回车接受 %s MB；可填 2G / 2GB / 2048M / 2048MB / 50%%]: ' "$def_mb" > /dev/tty
-    read -r ans < /dev/tty || ans=""
-    [ -n "$ans" ] && size_arg=$ans
+    while :; do
+      printf 'zram 大小 [回车接受 %s MB；可填 2G / 2GB / 2048M / 2048MB / 50%%]: ' "$def_mb" > /dev/tty
+      ans=""
+      if ! read -r -t 120 ans < /dev/tty; then
+        printf '\n  [!] 等待超时，使用默认值。\n' > /dev/tty
+        break
+      fi
+      ans=$(printf '%s' "$ans" | tr -d '[:space:][:cntrl:]')
+      [ -z "$ans" ] && break        # 直接回车 → 用默认值
+      if to_mb "$ans" >/dev/null 2>&1; then
+        size_arg=$ans
+        break
+      fi
+      printf '  [!] 无法识别 "%s"，请输入类似 2G / 2048M / 50%% 的值（直接回车用默认）\n' "${ans:0:40}" > /dev/tty
+    done
   fi
 
   local size_mb
   [ "$(mem_total_mb)" -gt 0 ] || die "无法读取 /proc/meminfo"
   if [ -n "$size_arg" ]; then
-    size_mb=$(to_mb "$size_arg")
+    size_mb=$(to_mb "$size_arg") || die "无效的 --size 值：$size_arg（示例：2G / 2048M / 50%）"
   else
     size_mb=$(default_size_mb)
   fi
